@@ -5,15 +5,11 @@ import pandas as pd
 st.set_page_config(page_title="로또 건너뜀 분석", layout="wide")
 st.title("🎱 로또 번호 건너뜀 분석")
 
-# =============================================
-# 데이터 로드
-# =============================================
 @st.cache_data
 def load_data():
     wb = openpyxl.load_workbook('AImodeling.xlsm', keep_vba=True, data_only=True)
     ws = wb['VaPat']
 
-    # 당첨번호 수집 (A=회차, B~G=번호)
     lotto = []
     for row in range(11, ws.max_row + 1):
         round_num = ws.cell(row, 1).value
@@ -24,33 +20,32 @@ def load_data():
         if nums:
             lotto.append({'회차': int(round_num), '번호': nums})
 
-    # 건너뜀 계산 (1~43번)
+    last_row = 11
+    for row in range(11, ws.max_row + 1):
+        if ws.cell(row, 1).value is not None:
+            last_row = row
+
     numbers = list(range(1, 44))
-    skip_data = {}
+    skip_rows = []
 
-    for number in numbers:
-        last_win = None
-        for i, row_data in enumerate(lotto):
-            if number in row_data['번호']:
-                last_win = i
+    for row in range(11, last_row + 2):
+        round_num = ws.cell(row, 1).value
+        row_data = {'회차': round_num if round_num else '현재'}
+        for num_idx, number in enumerate(numbers):
+            val = ws.cell(row, 55 + num_idx).value
+            row_data[str(number)] = val
+        vals = [row_data[str(n)] for n in numbers]
+        if any(v is not None for v in vals):
+            skip_rows.append(row_data)
 
-        if last_win is None:
-            current_skip = len(lotto)
-        else:
-            current_skip = len(lotto) - last_win - 1
+    df = pd.DataFrame(skip_rows)
+    return lotto, df, numbers
 
-        skip_data[number] = current_skip
+lotto, df_skip, numbers = load_data()
 
-    return lotto, skip_data
-
-lotto, skip_data = load_data()
-
-# =============================================
-# 최근 당첨번호 표시
-# =============================================
+# 최근 당첨번호
 st.subheader("📋 최근 10회차 당첨번호")
-
-recent = lotto[-10:][::-1]  # 최근 10개 역순
+recent = lotto[-10:][::-1]
 cols = st.columns(10)
 for idx, row_data in enumerate(recent):
     with cols[idx]:
@@ -58,91 +53,46 @@ for idx, row_data in enumerate(recent):
         for n in sorted(row_data['번호']):
             color = "#FF6B6B" if n <= 10 else "#FFB347" if n <= 20 else "#7BC67E" if n <= 30 else "#6BB5FF" if n <= 40 else "#C67BFF"
             st.markdown(
-                f'<span style="background:{color};color:white;padding:2px 6px;border-radius:50%;font-weight:bold;margin:1px;display:inline-block">{n}</span>',
+                f'<span style="background:{color};color:white;padding:2px 7px;border-radius:50%;font-weight:bold;margin:1px;display:inline-block">{n}</span>',
                 unsafe_allow_html=True
             )
 
 st.divider()
 
-# =============================================
-# 건너뜀 현황 표
-# =============================================
-st.subheader(f"📊 현재 건너뜀 현황 (기준: {lotto[-1]['회차']}회차)")
+# 건너뜀 히스토리 표
+st.subheader(f"📊 건너뜀 히스토리 (기준: {lotto[-1]['회차']}회차)")
 
-# 데이터프레임 만들기
-df = pd.DataFrame([
-    {'번호': num, '현재 건너뜀': skip_data[num]}
-    for num in range(1, 44)
-])
+col_btn1, col_btn2, _ = st.columns([1, 1, 6])
+with col_btn1:
+    sort_by_num = st.button("🔢 번호순 정렬", use_container_width=True)
+with col_btn2:
+    sort_by_skip = st.button("⏳ 건너뜀순 정렬", use_container_width=True)
 
-# 버튼으로 정렬 전환
-col1, col2 = st.columns(2)
+if 'sort_mode' not in st.session_state:
+    st.session_state.sort_mode = 'number'
+if sort_by_num:
+    st.session_state.sort_mode = 'number'
+if sort_by_skip:
+    st.session_state.sort_mode = 'skip'
 
-with col1:
-    st.markdown("#### 번호순 정렬 (1 → 43)")
-    df_num_order = df.sort_values('번호').reset_index(drop=True)
-    df_num_order.index += 1
+last_row_df = df_skip[df_skip['회차'] == '현재']
+history_rows = df_skip[df_skip['회차'] != '현재']
 
-    # 건너뜀 숫자에 따라 색상
-    def color_skip(val):
-        if val >= 20:
-            return 'background-color: #FF6B6B; color: white'
-        elif val >= 10:
-            return 'background-color: #FFB347'
-        elif val == 0:
-            return 'background-color: #7BC67E; color: white'
-        return ''
-
-    st.dataframe(
-        df_num_order.style.applymap(color_skip, subset=['현재 건너뜀']),
-        height=600,
-        use_container_width=True
-    )
-
-with col2:
-    st.markdown("#### 건너뜀 적은 순 (최근 출현 → 오래된 순)")
-    df_skip_order = df.sort_values('현재 건너뜀').reset_index(drop=True)
-    df_skip_order.index += 1
-
-    st.dataframe(
-        df_skip_order.style.applymap(color_skip, subset=['현재 건너뜀']),
-        height=600,
-        use_container_width=True
-    )
-
-st.divider()
-
-# =============================================
-# 특정 번호 히스토리
-# =============================================
-st.subheader("🔍 번호별 출현 히스토리")
-
-selected_num = st.selectbox("번호 선택", list(range(1, 44)))
-
-history = []
-for row_data in lotto:
-    if selected_num in row_data['번호']:
-        history.append(row_data['회차'])
-
-if history:
-    # 건너뜀 간격 계산
-    intervals = []
-    for i in range(1, len(history)):
-        intervals.append(history[i] - history[i-1] - 1)
-
-    st.markdown(f"**{selected_num}번** 총 출현: **{len(history)}회** | 현재 건너뜀: **{skip_data[selected_num]}회**")
-    st.markdown(f"마지막 출현: **{history[-1]}회차**")
-
-    if intervals:
-        avg_interval = sum(intervals) / len(intervals)
-        max_interval = max(intervals)
-        st.markdown(f"평균 건너뜀: **{avg_interval:.1f}** | 최대 건너뜀: **{max_interval}**")
-
-    # 최근 20회 출현 히스토리
-    st.markdown("**최근 출현 회차 (최신순):**")
-    recent_history = history[-20:][::-1]
-    st.write(recent_history)
+if st.session_state.sort_mode == 'skip' and not last_row_df.empty:
+    current_skips = {str(n): (last_row_df.iloc[0][str(n)] or 0) for n in numbers}
+    sorted_nums = sorted(numbers, key=lambda n: current_skips[str(n)])
+    col_order = ['회차'] + [str(n) for n in sorted_nums]
+    st.caption("⏳ 건너뜀 적은 순 (최근 출현 → 오래된 순)")
 else:
-    st.write("출현 기록 없음")
+    col_order = ['회차'] + [str(n) for n in numbers]
+    st.caption("🔢 번호순 정렬 (1 → 43)")
 
-st.caption(f"총 {len(lotto)}회차 데이터 기준")
+if not last_row_df.empty:
+    st.markdown("**🔴 현재 건너뜀 현황**")
+    st.dataframe(last_row_df[col_order], hide_index=True, use_container_width=True, height=60)
+    st.markdown("---")
+
+st.markdown("**📜 전체 회차별 건너뜀 기록**")
+st.dataframe(history_rows[col_order], hide_index=True, use_container_width=True, height=600)
+
+st.caption(f"총 {len(lotto)}회차 데이터 | 숫자=건너뜀 횟수, 빈칸=해당 회차 당첨")
