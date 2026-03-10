@@ -33,7 +33,7 @@ def load_data():
         row_data = {'회차': round_num if round_num else '현재'}
         for num_idx, number in enumerate(numbers):
             val = ws.cell(row, 55 + num_idx).value
-            row_data[str(number)] = val
+            row_data[str(number)] = val  # None 그대로 유지
         vals = [row_data[str(n)] for n in numbers]
         if any(v is not None for v in vals):
             skip_rows.append(row_data)
@@ -59,25 +59,28 @@ for idx, row_data in enumerate(recent):
 
 st.divider()
 
-# 건너뜀 히스토리 표
+# 건너뜀 히스토리
 st.subheader(f"📊 건너뜀 히스토리 (기준: {lotto[-1]['회차']}회차)")
 
-col_btn1, col_btn2, _ = st.columns([1, 1, 6])
-with col_btn1:
-    sort_by_num = st.button("🔢 번호순 정렬", use_container_width=True)
-with col_btn2:
-    sort_by_skip = st.button("⏳ 건너뜀순 정렬", use_container_width=True)
-
+# 정렬 상태
 if 'sort_mode' not in st.session_state:
     st.session_state.sort_mode = 'number'
-if sort_by_num:
-    st.session_state.sort_mode = 'number'
-if sort_by_skip:
-    st.session_state.sort_mode = 'skip'
 
-last_row_df = df_skip[df_skip['회차'] == '현재']
-history_rows = df_skip[df_skip['회차'] != '현재']
+col_btn1, col_btn2, _ = st.columns([1.2, 1.5, 5])
+with col_btn1:
+    if st.button("🔢 번호순", use_container_width=True):
+        st.session_state.sort_mode = 'number'
+        st.rerun()
+with col_btn2:
+    if st.button("⏳ 건너뜀순", use_container_width=True):
+        st.session_state.sort_mode = 'skip'
+        st.rerun()
 
+# 마지막 행(현재 건너뜀) 분리
+last_row_df = df_skip[df_skip['회차'] == '현재'].copy()
+history_rows = df_skip[df_skip['회차'] != '현재'].copy()
+
+# 열 순서 결정
 if st.session_state.sort_mode == 'skip' and not last_row_df.empty:
     current_skips = {str(n): (last_row_df.iloc[0][str(n)] or 0) for n in numbers}
     sorted_nums = sorted(numbers, key=lambda n: current_skips[str(n)])
@@ -87,12 +90,21 @@ else:
     col_order = ['회차'] + [str(n) for n in numbers]
     st.caption("🔢 번호순 정렬 (1 → 43)")
 
+# None을 빈문자열로 변환해서 표시
+def clean_df(df, cols):
+    d = df[cols].copy()
+    for c in cols[1:]:
+        d[c] = d[c].apply(lambda x: '' if x is None else x)
+    return d
+
+# 현재 건너뜀 현황
 if not last_row_df.empty:
     st.markdown("**🔴 현재 건너뜀 현황**")
-    st.dataframe(last_row_df[col_order], hide_index=True, use_container_width=True, height=60)
+    st.dataframe(clean_df(last_row_df, col_order), hide_index=True, use_container_width=True, height=60)
     st.markdown("---")
 
+# 전체 히스토리
 st.markdown("**📜 전체 회차별 건너뜀 기록**")
-st.dataframe(history_rows[col_order], hide_index=True, use_container_width=True, height=600)
+st.dataframe(clean_df(history_rows, col_order), hide_index=True, use_container_width=True, height=600)
 
 st.caption(f"총 {len(lotto)}회차 데이터 | 숫자=건너뜀 횟수, 빈칸=해당 회차 당첨")
